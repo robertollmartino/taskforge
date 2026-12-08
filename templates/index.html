@@ -337,33 +337,44 @@
           </button>
         </form>
 
-        <!-- ADVANCED FILTER BUILDER & VIEW SETTINGS DRAWER (Collapsible) -->
+        <!-- QUICK FILTERS & ADVANCED BUILDER DRAWER (Collapsible) -->
         <div id="filter-builder-panel" class="hidden rounded-3xl bg-zinc-50/95 dark:bg-zinc-900/90 backdrop-blur-md border border-zinc-200 dark:border-zinc-800 p-4 space-y-4 glow-border">
-          <div class="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-200 dark:border-zinc-800 pb-3">
-            <div class="flex items-center gap-3">
-              <span class="text-xs font-extrabold uppercase tracking-wider bg-gradient-to-r from-orange-500 to-pink-500 bg-clip-text text-transparent">
-                Construtor de Filtros (E / OU / Grupos) & Colunas
+          <!-- 1-Click Quick Filters -->
+          <div class="space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <span class="text-xs font-extrabold uppercase tracking-wider bg-gradient-to-r from-orange-500 via-pink-500 to-purple-500 bg-clip-text text-transparent">
+                ⚡ Filtros Rápidos (1 Clique)
               </span>
-              <select id="filter-root-logic" class="rounded-xl bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 px-2.5 py-1 text-xs font-bold">
-                <option value="AND">Combinar com E (AND)</option>
-                <option value="OR">Combinar com OU (OR)</option>
-              </select>
-            </div>
-            <div class="flex items-center gap-2">
-              <button type="button" id="btn-add-filter-cond" class="px-3 py-1 rounded-xl bg-zinc-200 dark:bg-zinc-800 text-xs font-semibold hover:bg-pink-500 hover:text-white transition-all">
-                + Condição
-              </button>
-              <button type="button" id="btn-add-filter-group" class="px-3 py-1 rounded-xl bg-zinc-200 dark:bg-zinc-800 text-xs font-semibold hover:bg-purple-500 hover:text-white transition-all">
-                + Grupo (E/OU)
-              </button>
-              <button type="button" id="btn-reset-filters" class="px-3 py-1 rounded-xl text-xs text-rose-400 hover:bg-rose-500/10">
-                Limpar Tudo
+              <button type="button" id="btn-reset-filters" class="px-3 py-1 rounded-xl bg-rose-500/10 text-xs font-semibold text-rose-400 hover:bg-rose-500/20 transition-all">
+                Limpar Filtros
               </button>
             </div>
+            <div id="quick-filters-container" class="space-y-2.5"></div>
           </div>
 
-          <!-- Dynamic Conditions & Groups Container -->
-          <div id="filter-conditions-container" class="space-y-2"></div>
+          <!-- Advanced Custom Conditions (Collapsed by default) -->
+          <details class="pt-3 border-t border-zinc-200 dark:border-zinc-800">
+            <summary class="cursor-pointer text-xs font-bold text-zinc-500 dark:text-zinc-400 hover:text-pink-400 select-none">
+              ⚙️ Filtro Avançado Personalizado (E / OU / Grupos)
+            </summary>
+            <div class="mt-3 space-y-3">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <select id="filter-root-logic" class="rounded-xl bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 px-2.5 py-1 text-xs font-bold">
+                  <option value="AND">Combinar com E (AND)</option>
+                  <option value="OR">Combinar com OU (OR)</option>
+                </select>
+                <div class="flex items-center gap-2">
+                  <button type="button" id="btn-add-filter-cond" class="px-3 py-1 rounded-xl bg-zinc-200 dark:bg-zinc-800 text-xs font-semibold hover:bg-pink-500 hover:text-white transition-all">
+                    + Condição
+                  </button>
+                  <button type="button" id="btn-add-filter-group" class="px-3 py-1 rounded-xl bg-zinc-200 dark:bg-zinc-800 text-xs font-semibold hover:bg-purple-500 hover:text-white transition-all">
+                    + Grupo (E/OU)
+                  </button>
+                </div>
+              </div>
+              <div id="filter-conditions-container" class="space-y-2"></div>
+            </div>
+          </details>
 
           <!-- Sorting, Grouping, and Visible Columns -->
           <div class="grid grid-cols-1 md:grid-cols-3 gap-4 pt-3 border-t border-zinc-200 dark:border-zinc-800">
@@ -741,6 +752,6 @@
   <!-- Toast Notification Container -->
   <div id="toast-container" class="fixed bottom-16 lg:bottom-5 right-5 z-50 space-y-2 pointer-events-none"></div>
 
-  <script src="/static/app.js?v=3"></script>
+  <script src="/static/app.js?v=4"></script>
 </body>
 </html>

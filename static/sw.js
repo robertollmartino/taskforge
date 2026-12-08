@@ -1,4 +1,4 @@
-const CACHE_NAME = 'taskforge-pwa-v3';
+const CACHE_NAME = 'taskforge-pwa-v4';
 const STATIC_ASSETS = [
   '/manifest.json',
   '/static/icon.svg'

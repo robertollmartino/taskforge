@@ -65,6 +65,24 @@ def evaluate_condition(
     # Date relative operators
     if op == "is_today":
         return bool(actual) and str(actual)[:10] == today_str
+    if op == "this_week":
+        if not actual:
+            return False
+        d_str = str(actual)[:10]
+        today_dt = settings.now().date()
+        week_start = (today_dt - timedelta(days=today_dt.weekday())).isoformat()
+        week_end = (today_dt + timedelta(days=6 - today_dt.weekday())).isoformat()
+        return week_start <= d_str <= week_end
+    if op == "last_7_days":
+        if not actual:
+            return False
+        d_str = str(actual)[:10]
+        start_7 = (settings.now().date() - timedelta(days=7)).isoformat()
+        return start_7 <= d_str <= today_str
+    if op == "this_month":
+        if not actual:
+            return False
+        return str(actual)[:7] == today_str[:7]
     if op == "is_overdue":
         if not actual:
             return False

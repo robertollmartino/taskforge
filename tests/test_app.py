@@ -831,6 +831,37 @@ def test_restore_todas_as_tarefas_and_no_cache_headers(
     assert "created_at" in restored["visible_columns"]
 
 
+def test_created_at_relative_quick_filter_operators(
+    client: TestClient, admin_headers: dict[str, str]
+):
+    task_res = client.post(
+        "/api/v1/tasks",
+        headers=admin_headers,
+        json={"title": "Tarefa Criada Agora Filtro Semana", "priority": "P1"},
+    )
+    assert task_res.status_code == 201
+    task_id = task_res.json()["task"]["id"]
+
+    for op in ("is_today", "this_week", "last_7_days", "this_month"):
+        q = client.post(
+            "/api/v1/tasks/query",
+            headers=admin_headers,
+            json={
+                "filter_tree": {
+                    "logic": "AND",
+                    "conditions": [
+                        {"field": "created_at", "op": op, "value": None},
+                        {"field": "priority", "op": "eq", "value": "P1"},
+                    ],
+                    "groups": [],
+                }
+            },
+        )
+        assert q.status_code == 200
+        assert any(x["id"] == task_id for x in q.json()["items"]), f"Expected task for op={op}"
+
+
+
 
 
 

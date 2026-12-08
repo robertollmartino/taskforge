@@ -545,6 +545,9 @@ const FILTER_OPERATORS = [
   { op: 'lt', label: 'Menor que (<)' },
   { op: 'lte', label: 'Menor ou igual (≤)' },
   { op: 'is_today', label: 'É Hoje' },
+  { op: 'this_week', label: 'Esta semana' },
+  { op: 'last_7_days', label: 'Últimos 7 dias' },
+  { op: 'this_month', label: 'Este mês' },
   { op: 'is_overdue', label: 'Está Atrasada' },
   { op: 'next_7_days', label: 'Próximos 7 dias' },
   { op: 'is_empty', label: 'Está vazio / Sem data' },
@@ -552,6 +555,115 @@ const FILTER_OPERATORS = [
   { op: 'is_true', label: 'Checkbox Marcado (Sim)' },
   { op: 'is_false', label: 'Checkbox Desmarcado (Não)' }
 ];
+
+function getQuickFilterGroups() {
+  return [
+    {
+      title: 'Período & Foco',
+      items: [
+        { id: 'today_flag', label: '🚩 Marcadas p/ Hoje', field: 'is_today', op: 'is_true', value: true, exclusiveField: false },
+        { id: 'created_today', label: '📅 Criado hoje', field: 'created_at', op: 'is_today', value: null, exclusiveField: true },
+        { id: 'created_this_week', label: '📆 Criado esta semana', field: 'created_at', op: 'this_week', value: null, exclusiveField: true },
+        { id: 'created_last_7', label: '🗓️ Últimos 7 dias', field: 'created_at', op: 'last_7_days', value: null, exclusiveField: true },
+        { id: 'created_this_month', label: '📅 Criado este mês', field: 'created_at', op: 'this_month', value: null, exclusiveField: true },
+        { id: 'overdue', label: '⏰ Atrasadas', field: 'due_date', op: 'is_overdue', value: null, exclusiveField: true }
+      ]
+    },
+    {
+      title: 'Prioridade',
+      items: [
+        { id: 'prio_P1', label: '🔥 Tudo que é P1', field: 'priority', op: 'eq', value: 'P1', exclusiveField: true },
+        { id: 'prio_P2', label: '⚡ P2 Alta', field: 'priority', op: 'eq', value: 'P2', exclusiveField: true },
+        { id: 'prio_P3', label: '📌 P3 Normal', field: 'priority', op: 'eq', value: 'P3', exclusiveField: true },
+        { id: 'prio_P4', label: '💤 P4 Baixa', field: 'priority', op: 'eq', value: 'P4', exclusiveField: true }
+      ]
+    },
+    {
+      title: 'Origem',
+      items: ORIGEM_OPTIONS.map((orig) => ({
+        id: `orig_${orig}`,
+        label: orig === 'WhatsApp' ? '💬 WhatsApp' : orig === 'Rocket.Chat' ? '🚀 Rocket' : orig === 'E-mail' ? '✉️ E-mail' : `📞 ${orig}`,
+        field: 'origem',
+        op: 'eq',
+        value: orig,
+        exclusiveField: true
+      }))
+    },
+    {
+      title: 'Status',
+      items: (state.statuses || []).map((st) => ({
+        id: `status_${st.slug}`,
+        label: st.name,
+        field: 'status_slug',
+        op: 'eq',
+        value: st.slug,
+        exclusiveField: true,
+        isStatus: true
+      }))
+    }
+  ];
+}
+
+function isQuickFilterActive(item) {
+  const conds = (state.filterTree && state.filterTree.conditions) || [];
+  return conds.some((c) => c.field === item.field && c.op === item.op && String(c.value ?? '') === String(item.value ?? ''));
+}
+
+function renderQuickFilters() {
+  const container = document.getElementById('quick-filters-container');
+  if (!container) return;
+  const groups = getQuickFilterGroups();
+  container.innerHTML = groups.map((grp) => `
+    <div class="flex flex-wrap items-center gap-1.5">
+      <span class="text-[10px] font-extrabold uppercase tracking-wider text-zinc-400 w-28 shrink-0">${escapeHtml(grp.title)}</span>
+      <div class="flex flex-wrap gap-1.5 flex-1">
+        ${grp.items.map((item) => {
+          const active = isQuickFilterActive(item);
+          return `
+            <button type="button" onclick="toggleQuickFilter('${escapeHtml(item.id)}')"
+              class="px-3 py-1.5 rounded-xl text-xs font-bold transition-all border ${
+                active
+                  ? 'bg-gradient-to-r from-orange-500 via-pink-500 to-purple-600 text-white border-pink-500/50 shadow-sm'
+                  : 'bg-white dark:bg-zinc-950 text-zinc-600 dark:text-zinc-300 border-zinc-200 dark:border-zinc-800 hover:border-pink-500/50 hover:text-pink-400'
+              }">
+              ${active ? '✓ ' : ''}${escapeHtml(item.label)}
+            </button>
+          `;
+        }).join('')}
+      </div>
+    </div>
+  `).join('');
+}
+
+window.toggleQuickFilter = function(itemId) {
+  const allItems = getQuickFilterGroups().flatMap((g) => g.items);
+  const item = allItems.find((i) => i.id === itemId);
+  if (!item) return;
+
+  if (!state.filterTree || !Array.isArray(state.filterTree.conditions)) {
+    state.filterTree = { logic: 'AND', conditions: [], groups: [] };
+  }
+  state.filterTree.logic = 'AND';
+
+  const alreadyActive = isQuickFilterActive(item);
+  if (alreadyActive) {
+    state.filterTree.conditions = state.filterTree.conditions.filter(
+      (c) => !(c.field === item.field && c.op === item.op && String(c.value ?? '') === String(item.value ?? ''))
+    );
+    if (item.isStatus && state.activeView && state.activeView.name === 'Todas as Tarefas') {
+      state.filterTree.conditions.push({ field: 'status_slug', op: 'not_in', value: ['completed', 'cancelled'] });
+    }
+  } else {
+    if (item.exclusiveField) {
+      state.filterTree.conditions = state.filterTree.conditions.filter((c) => c.field !== item.field);
+    }
+    state.filterTree.conditions.push({ field: item.field, op: item.op, value: item.value });
+  }
+
+  state.page = 1;
+  renderFilterBuilder();
+  fetchTasks();
+};
 
 function countActiveFilterConditions(tree) {
   if (!tree) return 0;
@@ -563,6 +675,7 @@ function countActiveFilterConditions(tree) {
 }
 
 function renderFilterBuilder() {
+  renderQuickFilters();
   const rootLogicEl = document.getElementById('filter-root-logic');
   if (rootLogicEl) rootLogicEl.value = state.filterTree.logic || 'AND';
 
@@ -625,7 +738,7 @@ function renderFilterBuilder() {
 }
 
 function renderSingleConditionRow(cond, fields, rowId) {
-  const noValueOps = ['is_today', 'is_overdue', 'next_7_days', 'is_empty', 'is_not_empty', 'is_true', 'is_false'];
+  const noValueOps = ['is_today', 'this_week', 'last_7_days', 'this_month', 'is_overdue', 'next_7_days', 'is_empty', 'is_not_empty', 'is_true', 'is_false'];
   const hideVal = noValueOps.includes(cond.op);
   const valStr = Array.isArray(cond.value) ? cond.value.join(', ') : (cond.value ?? '');
 
@@ -2756,9 +2869,13 @@ document.addEventListener('DOMContentLoaded', () => {
     renderFilterBuilder();
   });
   document.getElementById('btn-reset-filters').addEventListener('click', () => {
-    state.filterTree = { logic: 'AND', conditions: [], groups: [] };
+    const baseConditions = (state.activeView && state.activeView.name === 'Todas as Tarefas')
+      ? [{ field: 'status_slug', op: 'not_in', value: ['completed', 'cancelled'] }]
+      : [];
+    state.filterTree = { logic: 'AND', conditions: baseConditions, groups: [] };
     state.groupBy = '';
     document.getElementById('view-group-by').value = '';
+    state.page = 1;
     renderFilterBuilder();
     fetchTasks();
   });
