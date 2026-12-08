@@ -1667,6 +1667,11 @@ async def delete_saved_view(
             raise HTTPException(status_code=404, detail="Visualização não encontrada.")
         if row["owner_id"] != user["id"] and user["role"] != "admin":
             raise HTTPException(status_code=403, detail="Apenas o criador ou administrador pode excluir.")
+        if row["is_system_preset"] and row["name"] == "Todas as Tarefas":
+            raise HTTPException(
+                status_code=400,
+                detail="A visualização padrão 'Todas as Tarefas' não pode ser excluída.",
+            )
         conn.execute("DELETE FROM saved_views WHERE id = ?", (view_id,))
     sse_manager.broadcast_delta("view.deleted", {"id": view_id})
     return {"deleted": True, "id": view_id}

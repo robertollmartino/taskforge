@@ -54,6 +54,16 @@ app.add_middleware(
 app.add_middleware(ExecutionAuditMiddleware)
 
 
+@app.middleware("http")
+async def no_stale_ui_cache_middleware(request: Request, call_next: Any) -> Any:
+    response = await call_next(request)
+    path = request.url.path
+    if path == "/" or path == "/sw.js" or path.startswith("/static/"):
+        response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+        response.headers["Pragma"] = "no-cache"
+    return response
+
+
 # Standardized JSON Error Handling
 @app.exception_handler(HTTPException)
 async def http_exception_handler(request: Request, exc: HTTPException) -> JSONResponse:
@@ -122,4 +132,7 @@ async def service_worker() -> FileResponse:
 @app.get("/", response_class=HTMLResponse, include_in_schema=False)
 async def index_page() -> HTMLResponse:
     index_file = TEMPLATES_DIR / "index.html"
-    return HTMLResponse(content=index_file.read_text(encoding="utf-8"))
+    return HTMLResponse(
+        content=index_file.read_text(encoding="utf-8"),
+        headers={"Cache-Control": "no-store, no-cache, must-revalidate, max-age=0"},
+    )

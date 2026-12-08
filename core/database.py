@@ -661,6 +661,45 @@ def init_db() -> None:
                 (mig_v2_key, json.dumps({"applied": True}), now),
             )
 
+        # Always ensure 'Todas as Tarefas' exists if it was accidentally deleted
+        has_all_view = conn.execute(
+            "SELECT id FROM saved_views WHERE name = 'Todas as Tarefas'"
+        ).fetchone()
+        if not has_all_view:
+            has_default = conn.execute(
+                "SELECT 1 FROM saved_views WHERE is_default = 1"
+            ).fetchone()
+            conn.execute(
+                """
+                INSERT INTO saved_views (
+                    id, name, owner_id, view_type, visible_columns_json, column_order_json,
+                    filters_json, sorts_json, group_by, is_default, is_shared, is_system_preset, created_at
+                ) VALUES (?, 'Todas as Tarefas', ?, 'table', ?, ?, ?, ?, '', ?, 1, 1, ?)
+                """,
+                (
+                    str(uuid.uuid4()),
+                    admin_id,
+                    DEFAULT_VIEW_COLUMNS_JSON,
+                    DEFAULT_VIEW_COLUMNS_JSON,
+                    json.dumps(
+                        {
+                            "logic": "AND",
+                            "conditions": [
+                                {"field": "status_slug", "op": "not_in", "value": ["completed", "cancelled"]}
+                            ],
+                            "groups": [],
+                        },
+                        ensure_ascii=False,
+                    ),
+                    json.dumps(
+                        [{"field": "priority", "dir": "asc"}, {"field": "created_at", "dir": "desc"}],
+                        ensure_ascii=False,
+                    ),
+                    0 if has_default else 1,
+                    now,
+                ),
+            )
+
         # Seed default backup configuration in system_settings
         bkp_cfg = conn.execute(
             "SELECT 1 FROM system_settings WHERE key = 'backup_config'"

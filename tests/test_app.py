@@ -804,6 +804,34 @@ def test_bulk_status_update_and_bulk_delete(
     assert client.get(f"/api/v1/tasks/{t2['id']}", headers=admin_headers).status_code == 404
 
 
+def test_restore_todas_as_tarefas_and_no_cache_headers(
+    client: TestClient, admin_headers: dict[str, str]
+):
+    from core.database import db_session, init_db
+
+    # Verify index returns no-store cache headers
+    idx = client.get("/")
+    assert idx.status_code == 200
+    assert "no-store" in idx.headers.get("cache-control", "")
+
+    # Attempting to delete 'Todas as Tarefas' via API is blocked
+    views = client.get("/api/v1/views", headers=admin_headers).json()["items"]
+    all_view = next(v for v in views if v["name"] == "Todas as Tarefas")
+    del_attempt = client.delete(f"/api/v1/views/{all_view['id']}", headers=admin_headers)
+    assert del_attempt.status_code == 400
+
+    # Simulate accidental deletion directly in DB -> init_db() must recreate it
+    with db_session() as conn:
+        conn.execute("DELETE FROM saved_views WHERE name = 'Todas as Tarefas'")
+    init_db()
+
+    views_after = client.get("/api/v1/views", headers=admin_headers).json()["items"]
+    restored = next((v for v in views_after if v["name"] == "Todas as Tarefas"), None)
+    assert restored is not None
+    assert "created_at" in restored["visible_columns"]
+
+
+
 
 
 

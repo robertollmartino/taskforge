@@ -273,10 +273,10 @@ function applySavedView(view, shouldFetch = true) {
   }
   state.filterTree = JSON.parse(JSON.stringify(view.filters || { logic: 'AND', conditions: [], groups: [] }));
   state.sorts = JSON.parse(JSON.stringify(view.sorts && view.sorts.length ? view.sorts : [{ field: 'priority', dir: 'asc' }]));
-  state.groupBy = view.group_by || '';
 
   const allKeys = getAllAvailableColumns().map((c) => c.key);
   if (!keepCurrentLayout) {
+    state.groupBy = view.group_by || '';
     state.visibleColumns = (view.visible_columns && view.visible_columns.length)
       ? view.visible_columns.slice()
       : allKeys.slice(0, 9);
@@ -291,6 +291,10 @@ function applySavedView(view, shouldFetch = true) {
   }
 
   document.getElementById('active-view-title').textContent = view.name;
+  const delViewBtn = document.getElementById('btn-delete-view');
+  if (delViewBtn) {
+    delViewBtn.classList.toggle('hidden', Boolean(view.is_system_preset && view.name === 'Todas as Tarefas'));
+  }
   updateViewModeButtons();
   renderSidebarViews();
   renderFilterBuilder();
@@ -855,7 +859,8 @@ function formatCreatedAt(isoStr) {
       year: 'numeric',
       hour: '2-digit',
       minute: '2-digit',
-      hour12: false
+      hour12: false,
+      hourCycle: 'h23'
     }).formatToParts(parsed);
     const map = {};
     for (const p of parts) map[p.type] = p.value;
@@ -917,8 +922,9 @@ function renderTableMarkup(tasksList, orderedVisibleCols, allColsMap) {
   // Desktop Table + Mobile Adaptive Cards
   const headersHtml = orderedVisibleCols.map((colKey, idx) => {
     const colDef = allColsMap[colKey] || { key: colKey, label: colKey };
+    const thStyle = colKey === 'title' ? 'style="width:240px; min-width:190px; max-width:240px;"' : '';
     return `
-      <th class="p-3 text-[11px] font-extrabold uppercase tracking-wider text-zinc-400 whitespace-nowrap border-b border-zinc-200 dark:border-zinc-800">
+      <th ${thStyle} class="p-3 text-[11px] font-extrabold uppercase tracking-wider text-zinc-400 whitespace-nowrap border-b border-zinc-200 dark:border-zinc-800">
         <div class="flex items-center gap-1.5">
           <span>${escapeHtml(colDef.label)}</span>
           <div class="flex items-center opacity-50 hover:opacity-100">
@@ -937,9 +943,12 @@ function renderTableMarkup(tasksList, orderedVisibleCols, allColsMap) {
     const isSelected = state.selectedTaskIds.has(t.id);
     const cellsHtml = orderedVisibleCols.map((colKey) => {
       const tdClass = colKey === 'title'
-        ? 'p-2.5 text-xs border-b border-zinc-200/60 dark:border-zinc-800/60 align-middle whitespace-normal w-[260px] min-w-[200px] max-w-[260px]'
+        ? 'p-2.5 text-xs border-b border-zinc-200/60 dark:border-zinc-800/60 align-middle whitespace-normal'
         : 'p-2.5 text-xs border-b border-zinc-200/60 dark:border-zinc-800/60 align-middle';
-      return `<td class="${tdClass}">${renderTableCell(t, colKey)}</td>`;
+      const tdStyle = colKey === 'title'
+        ? 'style="width:240px; min-width:190px; max-width:240px; white-space:normal;"'
+        : '';
+      return `<td ${tdStyle} class="${tdClass}">${renderTableCell(t, colKey)}</td>`;
     }).join('');
 
     return `
@@ -1009,7 +1018,8 @@ function renderTableCell(task, colKey) {
         data-original-title="${escapeHtml(task.title)}"
         onkeydown="handleInlineTitleKeydown(event)"
         onblur="handleInlineTitleBlur(this)"
-        class="w-full max-w-[260px] whitespace-normal break-words [overflow-wrap:anywhere] leading-snug font-semibold text-zinc-900 dark:text-zinc-100 rounded-lg px-1.5 py-1 focus:bg-white dark:focus:bg-zinc-950 focus:outline-none focus:ring-1 focus:ring-pink-500 cursor-text ${task.status_slug === 'completed' ? 'line-through text-zinc-400' : ''}">${escapeHtml(task.title)}</div>
+        style="width:220px; max-width:220px; white-space:normal; overflow-wrap:anywhere; word-break:break-word;"
+        class="leading-snug font-semibold text-zinc-900 dark:text-zinc-100 rounded-lg px-1.5 py-1 focus:bg-white dark:focus:bg-zinc-950 focus:outline-none focus:ring-1 focus:ring-pink-500 cursor-text ${task.status_slug === 'completed' ? 'line-through text-zinc-400' : ''}">${escapeHtml(task.title)}</div>
     `;
   }
   if (colKey === 'is_today') {
@@ -1714,7 +1724,7 @@ function renderModalExtras(t) {
     <div class="p-2.5 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-xs">
       <div class="flex items-center justify-between text-[10px] text-zinc-400 mb-1">
         <span class="font-bold text-pink-400">${escapeHtml(c.author_name)}</span>
-        <span>${escapeHtml((c.created_at || '').slice(0, 19).replace('T', ' '))}</span>
+        <span>${escapeHtml(formatCreatedAt(c.created_at))}</span>
       </div>
       <p>${escapeHtml(c.content)}</p>
     </div>
@@ -1725,7 +1735,7 @@ function renderModalExtras(t) {
   histEl.innerHTML = (t.history || []).map((h) => `
     <div class="flex items-start justify-between gap-2 border-b border-zinc-200/40 dark:border-zinc-800/40 pb-1">
       <span><b>${escapeHtml(h.actor_name)}</b> executou <code>${escapeHtml(h.action)}</code>: ${escapeHtml(JSON.stringify(h.changes))}</span>
-      <span class="shrink-0 font-mono text-[10px]">${escapeHtml((h.created_at || '').slice(0, 19).replace('T', ' '))}</span>
+      <span class="shrink-0 font-mono text-[10px]">${escapeHtml(formatCreatedAt(h.created_at))}</span>
     </div>
   `).join('');
 }
@@ -2120,7 +2130,7 @@ async function renderAdminTabContent(tab) {
             <div class="p-3 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 flex flex-wrap items-center justify-between gap-2 text-xs">
               <div>
                 <p class="font-bold font-mono text-pink-400">${escapeHtml(b.filename)}</p>
-                <p class="text-[11px] text-zinc-400">${escapeHtml(b.notes || '')} • ${(b.size_bytes / 1024).toFixed(1)} KB • ${escapeHtml(b.created_at)}</p>
+                <p class="text-[11px] text-zinc-400">${escapeHtml(b.notes || '')} • ${(b.size_bytes / 1024).toFixed(1)} KB • ${escapeHtml(formatCreatedAt(b.created_at))}</p>
               </div>
               <div class="flex items-center gap-2">
                 <a href="/api/v1/backups/${b.id}/download?token=${encodeURIComponent(state.token)}" target="_blank" class="px-2.5 py-1 rounded-lg bg-zinc-200 dark:bg-zinc-800 font-semibold">Baixar .zip</a>

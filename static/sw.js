@@ -1,9 +1,7 @@
-const CACHE_NAME = 'taskforge-pwa-v2';
+const CACHE_NAME = 'taskforge-pwa-v3';
 const STATIC_ASSETS = [
-  '/',
   '/manifest.json',
-  '/static/icon.svg',
-  '/static/app.js?v=2'
+  '/static/icon.svg'
 ];
 
 self.addEventListener('install', (event) => {
@@ -24,6 +22,13 @@ self.addEventListener('activate', (event) => {
 self.addEventListener('fetch', (event) => {
   const req = event.request;
   if (req.method !== 'GET' || req.url.includes('/api/') || req.url.includes('/executions')) {
+    return;
+  }
+  const url = new URL(req.url);
+  if (url.pathname === '/' || url.pathname === '/sw.js' || url.pathname.startsWith('/static/app.js')) {
+    event.respondWith(
+      fetch(req, { cache: 'no-store' }).catch(() => caches.match(req))
+    );
     return;
   }
   event.respondWith(
