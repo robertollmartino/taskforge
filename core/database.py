@@ -9,6 +9,20 @@ from loguru import logger
 from core.config import settings
 
 
+DEFAULT_VIEW_COLUMNS = [
+    "code",
+    "is_today",
+    "title",
+    "status_slug",
+    "priority",
+    "project_id",
+    "created_at",
+    "origem",
+    "cliente_contato",
+]
+DEFAULT_VIEW_COLUMNS_JSON = json.dumps(DEFAULT_VIEW_COLUMNS)
+
+
 def hash_password_bootstrap(password: str) -> str:
     salt = secrets.token_hex(16)
     dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt.encode("utf-8"), 120000)
@@ -196,8 +210,8 @@ CREATE TABLE IF NOT EXISTS saved_views (
     name TEXT NOT NULL,
     owner_id TEXT REFERENCES users(id) ON DELETE CASCADE,
     view_type TEXT NOT NULL DEFAULT 'table',
-    visible_columns_json TEXT NOT NULL DEFAULT '["code","is_today","title","cliente_contato","origem","fone_email","status_slug","priority","project_id","assignee_id","due_date","tags"]',
-    column_order_json TEXT NOT NULL DEFAULT '["code","is_today","title","cliente_contato","origem","fone_email","status_slug","priority","project_id","assignee_id","due_date","tags"]',
+    visible_columns_json TEXT NOT NULL DEFAULT '["code","is_today","title","status_slug","priority","project_id","created_at","origem","cliente_contato"]',
+    column_order_json TEXT NOT NULL DEFAULT '["code","is_today","title","status_slug","priority","project_id","created_at","origem","cliente_contato"]',
     filters_json TEXT NOT NULL DEFAULT '{"logic":"AND","conditions":[],"groups":[]}',
     sorts_json TEXT NOT NULL DEFAULT '[{"field":"position","dir":"asc"},{"field":"created_at","dir":"desc"}]',
     group_by TEXT DEFAULT '',
@@ -394,16 +408,19 @@ def init_db() -> None:
         # Seed default System Views if empty
         view_count = conn.execute("SELECT COUNT(*) AS c FROM saved_views").fetchone()["c"]
         if view_count == 0:
-            default_cols = json.dumps([
-                "code", "is_today", "title", "cliente_contato", "origem", "fone_email",
-                "status_slug", "priority", "project_id", "assignee_id", "due_date", "tags"
-            ])
+            default_cols = DEFAULT_VIEW_COLUMNS_JSON
             presets = [
                 (
                     "Todas as Tarefas",
                     "table",
-                    {"logic": "AND", "conditions": [], "groups": []},
-                    [{"field": "priority", "dir": "asc"}, {"field": "due_date", "dir": "asc"}],
+                    {
+                        "logic": "AND",
+                        "conditions": [
+                            {"field": "status_slug", "op": "not_in", "value": ["completed", "cancelled"]}
+                        ],
+                        "groups": [],
+                    },
+                    [{"field": "priority", "dir": "asc"}, {"field": "created_at", "dir": "desc"}],
                     "",
                     1,
                 ),
@@ -558,6 +575,91 @@ def init_db() -> None:
             "UPDATE saved_views SET filters_json = ? WHERE name = 'Hoje' AND is_system_preset = 1",
             (hoje_filter,),
         )
+
+        # One-time migration for existing databases:
+        # 1) Ensure 'Concluídas' preset exists
+        # 2) Exclude completed/cancelled from 'Todas as Tarefas' if no status_slug filter exists
+        # 3) Update system preset columns to DEFAULT_VIEW_COLUMNS_JSON
+        mig_v2_key = "migration_v2_general_view_columns_and_completed_filter"
+        mig_v2_done = conn.execute(
+            "SELECT 1 FROM system_settings WHERE key = ?", (mig_v2_key,)
+        ).fetchone()
+        if not mig_v2_done:
+            completed_preset = conn.execute(
+                "SELECT id FROM saved_views WHERE name = 'Concluídas' AND is_system_preset = 1"
+            ).fetchone()
+            if not completed_preset:
+                conn.execute(
+                    """
+                    INSERT INTO saved_views (
+                        id, name, owner_id, view_type, visible_columns_json, column_order_json,
+                        filters_json, sorts_json, group_by, is_default, is_shared, is_system_preset, created_at
+                    ) VALUES (?, 'Concluídas', ?, 'table', ?, ?, ?, ?, '', 0, 1, 1, ?)
+                    """,
+                    (
+                        str(uuid.uuid4()),
+                        admin_id,
+                        DEFAULT_VIEW_COLUMNS_JSON,
+                        DEFAULT_VIEW_COLUMNS_JSON,
+                        json.dumps(
+                            {
+                                "logic": "AND",
+                                "conditions": [
+                                    {"field": "status_slug", "op": "eq", "value": "completed"}
+                                ],
+                                "groups": [],
+                            },
+                            ensure_ascii=False,
+                        ),
+                        json.dumps([{"field": "completed_at", "dir": "desc"}], ensure_ascii=False),
+                        now,
+                    ),
+                )
+
+            all_tasks_view = conn.execute(
+                "SELECT id, filters_json FROM saved_views WHERE name = 'Todas as Tarefas' AND is_system_preset = 1"
+            ).fetchone()
+            if all_tasks_view:
+                try:
+                    existing_flt = json.loads(all_tasks_view["filters_json"] or "{}")
+                except Exception:
+                    existing_flt = {}
+                existing_conds = existing_flt.get("conditions") if isinstance(existing_flt, dict) else []
+                has_status_cond = any(
+                    isinstance(c, dict) and c.get("field") == "status_slug"
+                    for c in (existing_conds or [])
+                )
+                if not has_status_cond:
+                    new_all_flt = json.dumps(
+                        {
+                            "logic": "AND",
+                            "conditions": [
+                                {"field": "status_slug", "op": "not_in", "value": ["completed", "cancelled"]}
+                            ],
+                            "groups": [],
+                        },
+                        ensure_ascii=False,
+                    )
+                    conn.execute(
+                        "UPDATE saved_views SET filters_json = ?, sorts_json = ? WHERE id = ?",
+                        (
+                            new_all_flt,
+                            json.dumps(
+                                [{"field": "priority", "dir": "asc"}, {"field": "created_at", "dir": "desc"}],
+                                ensure_ascii=False,
+                            ),
+                            all_tasks_view["id"],
+                        ),
+                    )
+
+            conn.execute(
+                "UPDATE saved_views SET visible_columns_json = ?, column_order_json = ? WHERE is_system_preset = 1",
+                (DEFAULT_VIEW_COLUMNS_JSON, DEFAULT_VIEW_COLUMNS_JSON),
+            )
+            conn.execute(
+                "INSERT INTO system_settings (key, value_json, updated_at) VALUES (?, ?, ?)",
+                (mig_v2_key, json.dumps({"applied": True}), now),
+            )
 
         # Seed default backup configuration in system_settings
         bkp_cfg = conn.execute(

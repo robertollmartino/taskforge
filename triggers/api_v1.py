@@ -247,15 +247,12 @@ class SavedViewRequest(BaseModel):
             "code",
             "is_today",
             "title",
-            "cliente_contato",
-            "origem",
-            "fone_email",
             "status_slug",
             "priority",
             "project_id",
-            "assignee_id",
-            "due_date",
-            "tags",
+            "created_at",
+            "origem",
+            "cliente_contato",
         ]
     )
     column_order: list[str] = Field(
@@ -263,15 +260,12 @@ class SavedViewRequest(BaseModel):
             "code",
             "is_today",
             "title",
-            "cliente_contato",
-            "origem",
-            "fone_email",
             "status_slug",
             "priority",
             "project_id",
-            "assignee_id",
-            "due_date",
-            "tags",
+            "created_at",
+            "origem",
+            "cliente_contato",
         ]
     )
     filters: dict[str, Any] = Field(

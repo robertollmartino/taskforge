@@ -647,4 +647,118 @@ def test_cliente_contato_origem_and_fone_email_fields(
     assert updated["fone_email"] == "maria@alpha.com.br"
 
 
+def test_general_view_columns_and_completed_separation(
+    client: TestClient, admin_headers: dict[str, str]
+):
+    views = client.get("/api/v1/views", headers=admin_headers).json()["items"]
+    all_view = next(v for v in views if v["name"] == "Todas as Tarefas")
+    done_view = next(v for v in views if v["name"] == "Concluídas")
+
+    # Verify updated default columns in 'Todas as Tarefas'
+    assert "created_at" in all_view["visible_columns"]
+    assert "origem" in all_view["visible_columns"]
+    assert "cliente_contato" in all_view["visible_columns"]
+    assert "due_date" not in all_view["visible_columns"]
+    assert "assignee_id" not in all_view["visible_columns"]
+    assert "tags" not in all_view["visible_columns"]
+
+    # Verify 'Todas as Tarefas' excludes completed tasks
+    status_conds = [
+        c for c in all_view["filters"].get("conditions", []) if c.get("field") == "status_slug"
+    ]
+    assert len(status_conds) == 1
+    assert "completed" in status_conds[0]["value"]
+
+    # Create a task and verify it shows in 'Todas as Tarefas'
+    create_res = client.post(
+        "/api/v1/tasks",
+        headers=admin_headers,
+        json={
+            "title": "Responder cliente com título bem longo para testar quebra de linha na tabela",
+            "origem": "Rocket.Chat",
+            "cliente_contato": "@joao",
+        },
+    )
+    assert create_res.status_code == 201
+    task_id = create_res.json()["task"]["id"]
+
+    q_open = client.post(
+        "/api/v1/tasks/query",
+        headers=admin_headers,
+        json={"filter_tree": all_view["filters"]},
+    )
+    assert q_open.status_code == 200
+    assert any(x["id"] == task_id for x in q_open.json()["items"])
+
+    # Mark task completed
+    patch_res = client.patch(
+        f"/api/v1/tasks/{task_id}",
+        headers=admin_headers,
+        json={"status_slug": "completed"},
+    )
+    assert patch_res.status_code == 200
+
+    # No longer in 'Todas as Tarefas', but summary still reports completed count >= 1
+    q_after = client.post(
+        "/api/v1/tasks/query",
+        headers=admin_headers,
+        json={"filter_tree": all_view["filters"]},
+    )
+    assert q_after.status_code == 200
+    q_after_data = q_after.json()
+    assert all(x["id"] != task_id for x in q_after_data["items"])
+    assert q_after_data["summary"]["completed"] >= 1
+
+    # Present in 'Concluídas'
+    q_done = client.post(
+        "/api/v1/tasks/query",
+        headers=admin_headers,
+        json={"filter_tree": done_view["filters"]},
+    )
+    assert q_done.status_code == 200
+    assert any(x["id"] == task_id for x in q_done.json()["items"])
+
+
+def test_existing_db_migration_updates_legacy_saved_views():
+    from core.database import DEFAULT_VIEW_COLUMNS, db_session, init_db
+
+    legacy_cols = json.dumps(
+        ["code", "title", "status_slug", "priority", "project_id", "assignee_id", "due_date", "tags"]
+    )
+    with db_session() as conn:
+        conn.execute(
+            "DELETE FROM system_settings WHERE key = 'migration_v2_general_view_columns_and_completed_filter'"
+        )
+        conn.execute(
+            """
+            UPDATE saved_views
+            SET filters_json = '{"logic":"AND","conditions":[],"groups":[]}',
+                visible_columns_json = ?,
+                column_order_json = ?
+            WHERE name = 'Todas as Tarefas' AND is_system_preset = 1
+            """,
+            (legacy_cols, legacy_cols),
+        )
+
+    init_db()
+
+    with db_session() as conn:
+        row = conn.execute(
+            "SELECT filters_json, visible_columns_json, column_order_json FROM saved_views WHERE name = 'Todas as Tarefas' AND is_system_preset = 1"
+        ).fetchone()
+        assert row is not None
+        flt = json.loads(row["filters_json"])
+        assert any(
+            c.get("field") == "status_slug" and "completed" in (c.get("value") or [])
+            for c in flt.get("conditions", [])
+        )
+        assert json.loads(row["visible_columns_json"]) == DEFAULT_VIEW_COLUMNS
+        assert json.loads(row["column_order_json"]) == DEFAULT_VIEW_COLUMNS
+        mig = conn.execute(
+            "SELECT 1 FROM system_settings WHERE key = 'migration_v2_general_view_columns_and_completed_filter'"
+        ).fetchone()
+        assert mig is not None
+
+
+
 

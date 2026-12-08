@@ -6,6 +6,7 @@ const state = {
   user: null,
   tasks: [],
   totalTasks: 0,
+  summary: null,
   page: 1,
   pageSize: 100,
   totalPages: 1,
@@ -20,10 +21,10 @@ const state = {
   selectedProjects: [], // multi-project filter
   searchQuery: '',
   filterTree: { logic: 'AND', conditions: [], groups: [] },
-  sorts: [{ field: 'priority', dir: 'asc' }, { field: 'due_date', dir: 'asc' }],
+  sorts: [{ field: 'priority', dir: 'asc' }, { field: 'created_at', dir: 'desc' }],
   groupBy: '',
-  visibleColumns: ['code', 'title', 'is_today', 'cliente_contato', 'origem', 'fone_email', 'status_slug', 'priority', 'project_id', 'assignee_id', 'due_date', 'tags'],
-  columnOrder: ['code', 'title', 'is_today', 'cliente_contato', 'origem', 'fone_email', 'status_slug', 'priority', 'project_id', 'assignee_id', 'due_date', 'tags'],
+  visibleColumns: ['code', 'is_today', 'title', 'status_slug', 'priority', 'project_id', 'created_at', 'origem', 'cliente_contato'],
+  columnOrder: ['code', 'is_today', 'title', 'status_slug', 'priority', 'project_id', 'created_at', 'origem', 'cliente_contato'],
   activeTaskModalId: null,
   sseSource: null,
   sseThrottleTimer: null,
@@ -35,14 +36,15 @@ const ORIGEM_OPTIONS = ['WhatsApp', 'E-mail', 'Rocket.Chat', 'Reunião/Ligação
 
 const NATIVE_COLUMNS = [
   { key: 'code', label: 'Código' },
-  { key: 'title', label: 'Título' },
   { key: 'is_today', label: '🚩 Hoje' },
-  { key: 'cliente_contato', label: '👤 Cliente/Contato' },
-  { key: 'origem', label: '📡 Origem' },
-  { key: 'fone_email', label: '📱 Fone/E-mail' },
+  { key: 'title', label: 'Título' },
   { key: 'status_slug', label: 'Status' },
   { key: 'priority', label: 'Prioridade' },
   { key: 'project_id', label: 'Projeto' },
+  { key: 'created_at', label: '📅 Criação' },
+  { key: 'origem', label: '📡 Origem' },
+  { key: 'cliente_contato', label: '👤 Contato' },
+  { key: 'fone_email', label: '📱 Fone/E-mail' },
   { key: 'assignee_id', label: 'Responsável' },
   { key: 'due_date', label: 'Vencimento' },
   { key: 'tags', label: 'Etiquetas' },
@@ -271,28 +273,12 @@ function applySavedView(view, shouldFetch = true) {
   const allKeys = getAllAvailableColumns().map((c) => c.key);
   state.visibleColumns = (view.visible_columns && view.visible_columns.length)
     ? view.visible_columns.slice()
-    : allKeys.slice(0, 12);
-  if (view.is_system) {
-    for (const reqCol of ['is_today', 'cliente_contato', 'origem', 'fone_email']) {
-      if (!state.visibleColumns.includes(reqCol)) {
-        const titleIdx = state.visibleColumns.indexOf('title');
-        if (titleIdx >= 0) state.visibleColumns.splice(titleIdx + 1, 0, reqCol);
-        else state.visibleColumns.push(reqCol);
-      }
-    }
-  }
+    : allKeys.slice(0, 9);
   state.columnOrder = (view.column_order && view.column_order.length)
     ? view.column_order.slice()
     : state.visibleColumns.slice();
-  for (const reqCol of ['is_today', 'cliente_contato', 'origem', 'fone_email']) {
-    if (!state.columnOrder.includes(reqCol)) {
-      const titleIdx = state.columnOrder.indexOf('title');
-      if (titleIdx >= 0) state.columnOrder.splice(titleIdx + 1, 0, reqCol);
-      else state.columnOrder.push(reqCol);
-    }
-  }
 
-  // Ensure any custom field keys are also present in columnOrder
+  // Ensure any custom field or newly available columns are also present in columnOrder
   for (const k of allKeys) {
     if (!state.columnOrder.includes(k)) state.columnOrder.push(k);
   }
@@ -518,9 +504,10 @@ window.toggleVisibleColumn = function(colKey) {
 function getFilterableFields() {
   const base = [
     { key: 'is_today', label: '🚩 Flag Hoje' },
-    { key: 'cliente_contato', label: '👤 Cliente/Contato' },
+    { key: 'cliente_contato', label: '👤 Contato' },
     { key: 'origem', label: '📡 Origem' },
     { key: 'fone_email', label: '📱 Fone/E-mail' },
+    { key: 'created_at', label: '📅 Data de Criação' },
     { key: 'title', label: 'Título' },
     { key: 'status_slug', label: 'Status' },
     { key: 'priority', label: 'Prioridade' },
@@ -719,6 +706,7 @@ async function fetchTasks() {
     });
     state.tasks = res.items || [];
     state.totalTasks = res.total || 0;
+    state.summary = res.summary || null;
     state.totalPages = res.total_pages || 1;
     state.groups = res.groups || null;
 
@@ -735,12 +723,18 @@ function updateAtomicBentoMetrics() {
   let overdue = 0;
   let today = 0;
   let completed = 0;
-  for (const t of state.tasks) {
-    if (t.status_slug === 'completed') {
-      completed++;
-    } else {
-      if (t.temporal_status === 'overdue') overdue++;
-      if (t.is_today) today++;
+  if (state.summary) {
+    overdue = state.summary.overdue || 0;
+    today = state.summary.today || 0;
+    completed = state.summary.completed || 0;
+  } else {
+    for (const t of state.tasks) {
+      if (t.status_slug === 'completed') {
+        completed++;
+      } else {
+        if (t.temporal_status === 'overdue') overdue++;
+        if (t.is_today) today++;
+      }
     }
   }
   setAtomicText('metric-total', total);
@@ -825,6 +819,16 @@ function getDueBadge(task) {
   const cls = styles[task.temporal_status] || styles.upcoming;
   const timeStr = task.due_time ? ` ${task.due_time}` : '';
   return `<span class="px-2 py-0.5 rounded-lg text-[11px] font-semibold border ${cls}">${escapeHtml(task.due_date)}${escapeHtml(timeStr)}</span>`;
+}
+
+function formatCreatedAt(isoStr) {
+  if (!isoStr) return '-';
+  const m = String(isoStr).match(/^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2}))?/);
+  if (m) {
+    const [, y, mo, d, hh, mm] = m;
+    return hh && mm ? `${d}/${mo}/${y} ${hh}:${mm}` : `${d}/${mo}/${y}`;
+  }
+  return String(isoStr).slice(0, 16).replace('T', ' ');
 }
 
 function renderTodayFlagButton(task) {
@@ -941,28 +945,45 @@ function renderTableCell(task, colKey) {
   }
   if (colKey === 'title') {
     return `
-      <input type="text" value="${escapeHtml(task.title)}"
-        onchange="inlinePatchTask('${task.id}', { title: this.value })"
-        class="w-full min-w-[180px] bg-transparent font-semibold text-zinc-900 dark:text-zinc-100 focus:bg-white dark:focus:bg-zinc-950 focus:px-2 focus:py-1 rounded-lg focus:outline-none focus:ring-1 focus:ring-pink-500 ${task.status_slug === 'completed' ? 'line-through text-zinc-400' : ''}" />
+      <div contenteditable="true" role="textbox"
+        data-task-id="${escapeHtml(task.id)}"
+        data-original-title="${escapeHtml(task.title)}"
+        onkeydown="handleInlineTitleKeydown(event)"
+        onblur="handleInlineTitleBlur(this)"
+        class="w-full min-w-[220px] max-w-[420px] whitespace-normal break-words leading-snug font-semibold text-zinc-900 dark:text-zinc-100 rounded-lg px-1.5 py-1 focus:bg-white dark:focus:bg-zinc-950 focus:outline-none focus:ring-1 focus:ring-pink-500 cursor-text ${task.status_slug === 'completed' ? 'line-through text-zinc-400' : ''}">${escapeHtml(task.title)}</div>
     `;
   }
   if (colKey === 'is_today') {
     return renderTodayFlagButton(task);
   }
+  if (colKey === 'created_at') {
+    return `<span class="text-[11px] font-mono text-zinc-500 dark:text-zinc-400 whitespace-nowrap">${escapeHtml(formatCreatedAt(task.created_at))}</span>`;
+  }
   if (colKey === 'cliente_contato') {
+    const extraContact = (task.fone_email && task.fone_email !== task.cliente_contato)
+      ? `<span class="block text-[10px] text-zinc-400 font-mono truncate max-w-[190px] mt-0.5" title="${escapeHtml(task.fone_email)}">${escapeHtml(task.fone_email)}</span>`
+      : '';
     return `
-      <input type="text" value="${escapeHtml(task.cliente_contato || '')}"
-        placeholder="Cliente / Contato..."
-        onchange="inlinePatchTask('${task.id}', { cliente_contato: this.value })"
-        class="w-full min-w-[130px] bg-transparent border-b border-transparent focus:border-pink-500 focus:bg-white dark:focus:bg-zinc-950 focus:px-2 focus:py-1 rounded-lg focus:outline-none text-xs font-medium" />
+      <div class="min-w-[150px]">
+        <input type="text" value="${escapeHtml(task.cliente_contato || '')}"
+          placeholder="Nome / @user / e-mail..."
+          onchange="inlinePatchTask('${task.id}', { cliente_contato: this.value })"
+          class="w-full bg-transparent border-b border-transparent focus:border-pink-500 focus:bg-white dark:focus:bg-zinc-950 focus:px-2 focus:py-1 rounded-lg focus:outline-none text-xs font-medium" />
+        ${extraContact}
+      </div>
     `;
   }
   if (colKey === 'origem') {
+    const curOrigem = task.origem || '';
+    const extraOpt = (curOrigem && !ORIGEM_OPTIONS.includes(curOrigem))
+      ? `<option value="${escapeHtml(curOrigem)}" selected>${escapeHtml(curOrigem)}</option>`
+      : '';
     return `
       <select onchange="inlinePatchTask('${task.id}', { origem: this.value })"
         class="rounded-xl bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 px-2 py-1 text-xs font-semibold">
         <option value="">-</option>
-        ${ORIGEM_OPTIONS.map((o) => `<option value="${escapeHtml(o)}" ${task.origem === o ? 'selected' : ''}>${escapeHtml(o)}</option>`).join('')}
+        ${ORIGEM_OPTIONS.map((o) => `<option value="${escapeHtml(o)}" ${curOrigem === o ? 'selected' : ''}>${escapeHtml(o)}</option>`).join('')}
+        ${extraOpt}
       </select>
     `;
   }
@@ -1083,12 +1104,13 @@ function renderMobileTaskCard(t, orderedVisibleCols, allColsMap) {
               ${t.recurrence && t.recurrence.enabled ? `<span title="Tarefa Recorrente (${escapeHtml(t.recurrence.frequency)})" class="px-1.5 py-0.5 rounded-lg bg-purple-500/15 text-purple-400 text-[10px] font-bold">🔁</span>` : ''}
               ${t.project_name ? `<span class="text-[10px] px-2 py-0.5 rounded-full bg-zinc-200 dark:bg-zinc-800 truncate">${escapeHtml(t.project_name)}</span>` : ''}
             </div>
-            <p class="text-sm font-bold mt-1 ${isDone ? 'line-through text-zinc-400' : ''}">${escapeHtml(t.title)}</p>
-            ${(t.cliente_contato || t.origem || t.fone_email) ? `
+            <p class="text-sm font-bold mt-1 whitespace-normal break-words leading-snug ${isDone ? 'line-through text-zinc-400' : ''}">${escapeHtml(t.title)}</p>
+            ${(t.cliente_contato || t.origem || t.fone_email || t.created_at) ? `
               <div class="flex flex-wrap items-center gap-1.5 mt-1.5 text-[10px]">
-                ${t.cliente_contato ? `<span class="px-2 py-0.5 rounded-lg bg-orange-500/10 text-orange-400 font-semibold">👤 ${escapeHtml(t.cliente_contato)}</span>` : ''}
+                ${t.created_at ? `<span class="px-2 py-0.5 rounded-lg bg-zinc-200/70 dark:bg-zinc-800 text-zinc-500 dark:text-zinc-300 font-mono">📅 ${escapeHtml(formatCreatedAt(t.created_at))}</span>` : ''}
                 ${t.origem ? `<span class="px-2 py-0.5 rounded-lg bg-pink-500/10 text-pink-400 font-semibold">📡 ${escapeHtml(t.origem)}</span>` : ''}
-                ${t.fone_email ? `<span class="px-2 py-0.5 rounded-lg bg-purple-500/10 text-purple-400 font-mono">📱 ${escapeHtml(t.fone_email)}</span>` : ''}
+                ${t.cliente_contato ? `<span class="px-2 py-0.5 rounded-lg bg-orange-500/10 text-orange-400 font-semibold">👤 ${escapeHtml(t.cliente_contato)}</span>` : ''}
+                ${t.fone_email && t.fone_email !== t.cliente_contato ? `<span class="px-2 py-0.5 rounded-lg bg-purple-500/10 text-purple-400 font-mono">📱 ${escapeHtml(t.fone_email)}</span>` : ''}
               </div>
             ` : ''}
           </div>
@@ -1139,7 +1161,7 @@ function renderKanbanView() {
                 class="w-4 h-4 rounded accent-pink-500 cursor-pointer" />
             </div>
           </div>
-          <h4 class="text-xs font-bold leading-snug ${isDone ? 'line-through text-zinc-400' : ''}">${escapeHtml(t.title)}</h4>
+          <h4 class="text-xs font-bold whitespace-normal break-words leading-snug ${isDone ? 'line-through text-zinc-400' : ''}">${escapeHtml(t.title)}</h4>
           ${(t.cliente_contato || t.origem || t.fone_email) ? `
             <div class="flex flex-wrap items-center gap-1 text-[10px]">
               ${t.cliente_contato ? `<span class="px-2 py-0.5 rounded-lg bg-orange-500/10 text-orange-400 font-semibold truncate max-w-[140px]">👤 ${escapeHtml(t.cliente_contato)}</span>` : ''}
@@ -1216,18 +1238,18 @@ function renderListView() {
               ${getPriorityBadge(t.priority)}
               ${t.recurrence && t.recurrence.enabled ? `<span title="Tarefa Recorrente (${escapeHtml(t.recurrence.frequency)})" class="px-1.5 py-0.5 rounded-lg bg-purple-500/15 text-purple-400 text-[10px] font-bold shrink-0">🔁 ${escapeHtml(t.recurrence.frequency)}</span>` : ''}
               <span onclick="openTaskModal('${t.id}')"
-                class="text-sm font-bold truncate cursor-pointer hover:text-pink-400 ${isDone ? 'line-through text-zinc-400' : ''}">
+                class="text-sm font-bold whitespace-normal break-words leading-snug cursor-pointer hover:text-pink-400 ${isDone ? 'line-through text-zinc-400' : ''}">
                 ${escapeHtml(t.title)}
               </span>
             </div>
             <div class="flex flex-wrap items-center gap-2 text-xs">
               ${renderTodayFlagButton(t)}
-              ${t.cliente_contato ? `<span class="px-2.5 py-0.5 rounded-full bg-orange-500/10 text-orange-400 text-[11px] font-semibold">👤 ${escapeHtml(t.cliente_contato)}</span>` : ''}
+              ${t.created_at ? `<span class="px-2 py-0.5 rounded-full bg-zinc-200/70 dark:bg-zinc-800 text-[11px] font-mono text-zinc-500 dark:text-zinc-300">📅 ${escapeHtml(formatCreatedAt(t.created_at))}</span>` : ''}
               ${t.origem ? `<span class="px-2.5 py-0.5 rounded-full bg-pink-500/10 text-pink-400 text-[11px] font-semibold">📡 ${escapeHtml(t.origem)}</span>` : ''}
-              ${t.fone_email ? `<span class="px-2.5 py-0.5 rounded-full bg-purple-500/10 text-purple-400 text-[11px] font-mono">📱 ${escapeHtml(t.fone_email)}</span>` : ''}
+              ${t.cliente_contato ? `<span class="px-2.5 py-0.5 rounded-full bg-orange-500/10 text-orange-400 text-[11px] font-semibold">👤 ${escapeHtml(t.cliente_contato)}</span>` : ''}
+              ${t.fone_email && t.fone_email !== t.cliente_contato ? `<span class="px-2.5 py-0.5 rounded-full bg-purple-500/10 text-purple-400 text-[11px] font-mono">📱 ${escapeHtml(t.fone_email)}</span>` : ''}
               ${t.project_name ? `<span class="px-2.5 py-0.5 rounded-full bg-zinc-200/70 dark:bg-zinc-800 text-[11px]">${escapeHtml(t.project_name)}</span>` : ''}
-              ${t.assignee_name ? `<span class="text-[11px] text-zinc-400">👤 ${escapeHtml(t.assignee_name)}</span>` : ''}
-              ${getDueBadge(t)}
+              ${t.due_date ? getDueBadge(t) : ''}
               <button onclick="openTaskModal('${t.id}')" class="px-2.5 py-1 rounded-xl bg-zinc-200 dark:bg-zinc-800 text-[11px] font-semibold">Detalhes</button>
             </div>
           </div>
@@ -1265,9 +1287,38 @@ window.moveColumnOrder = function(colKey, delta) {
 
 window.patchingTaskIds = new Set();
 
+window.handleInlineTitleKeydown = function(e) {
+  if (e.key === 'Enter' && !e.shiftKey) {
+    e.preventDefault();
+    e.currentTarget.blur();
+  } else if (e.key === 'Escape') {
+    e.preventDefault();
+    e.currentTarget.textContent = e.currentTarget.dataset.originalTitle || '';
+    e.currentTarget.blur();
+  }
+};
+
+window.handleInlineTitleBlur = function(el) {
+  const taskId = el.dataset.taskId;
+  const orig = el.dataset.originalTitle || '';
+  const next = (el.textContent || '').replace(/\s+/g, ' ').trim();
+  if (!next) {
+    el.textContent = orig;
+    return;
+  }
+  if (next !== orig) {
+    el.dataset.originalTitle = next;
+    el.textContent = next;
+    inlinePatchTask(taskId, { title: next });
+  }
+};
+
 window.quickToggleTaskComplete = async function(taskId, checked) {
   const newStatus = checked ? 'completed' : 'pending';
-  await inlinePatchTask(taskId, { status_slug: newStatus });
+  const ok = await inlinePatchTask(taskId, { status_slug: newStatus });
+  if (ok) {
+    showToast(checked ? '✅ Tarefa concluída! Movida para Concluídas.' : '↩️ Tarefa reaberta!', 'success');
+  }
 };
 
 window.quickToggleTaskToday = async function(taskId, isToday) {
@@ -1277,7 +1328,7 @@ window.quickToggleTaskToday = async function(taskId, isToday) {
 
 window.inlinePatchTask = async function(taskId, patchObj) {
   const lockKey = `${taskId}:${Object.keys(patchObj).sort().join(',')}`;
-  if (window.patchingTaskIds.has(lockKey)) return;
+  if (window.patchingTaskIds.has(lockKey)) return false;
   window.patchingTaskIds.add(lockKey);
   try {
     await api(`/api/v1/tasks/${taskId}`, {
@@ -1285,9 +1336,11 @@ window.inlinePatchTask = async function(taskId, patchObj) {
       body: JSON.stringify(patchObj)
     });
     await fetchTasks();
+    return true;
   } catch (e) {
     showToast(e.message, 'error');
     await fetchTasks();
+    return false;
   } finally {
     window.patchingTaskIds.delete(lockKey);
   }
@@ -1366,7 +1419,17 @@ window.openTaskModal = async function(taskId = null, showModal = true) {
     const cliEl = document.getElementById('form-task-cliente-contato');
     if (cliEl) cliEl.value = t.cliente_contato || '';
     const origEl = document.getElementById('form-task-origem');
-    if (origEl) origEl.value = t.origem || '';
+    if (origEl) {
+      Array.from(origEl.querySelectorAll('option[data-dynamic="1"]')).forEach((o) => o.remove());
+      if (t.origem && !ORIGEM_OPTIONS.includes(t.origem)) {
+        const opt = document.createElement('option');
+        opt.value = t.origem;
+        opt.textContent = t.origem;
+        opt.setAttribute('data-dynamic', '1');
+        origEl.appendChild(opt);
+      }
+      origEl.value = t.origem || '';
+    }
     const feEl = document.getElementById('form-task-fone-email');
     if (feEl) feEl.value = t.fone_email || '';
     document.getElementById('form-task-recurrence').value = (t.recurrence && t.recurrence.frequency) || '';
@@ -2405,8 +2468,24 @@ document.addEventListener('DOMContentLoaded', () => {
   document.querySelectorAll('.bento-card').forEach((card) => {
     card.addEventListener('click', () => {
       const preset = card.getAttribute('data-quick-preset');
+      const viewNameMap = {
+        all: 'Todas as Tarefas',
+        overdue: 'Atrasadas',
+        today: 'Hoje',
+        completed: 'Concluídas'
+      };
+      const targetName = viewNameMap[preset];
+      const matchedView = targetName ? state.views.find((v) => v.name === targetName) : null;
+      if (matchedView) {
+        applySavedView(matchedView, true);
+        return;
+      }
       if (preset === 'all') {
-        state.filterTree = { logic: 'AND', conditions: [], groups: [] };
+        state.filterTree = {
+          logic: 'AND',
+          conditions: [{ field: 'status_slug', op: 'not_in', value: ['completed', 'cancelled'] }],
+          groups: []
+        };
       } else if (preset === 'overdue') {
         state.filterTree = {
           logic: 'AND',

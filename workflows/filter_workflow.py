@@ -271,6 +271,7 @@ def filter_and_paginate_tasks(
     next_7_str = (now + timedelta(days=7)).strftime("%Y-%m-%d")
 
     filtered: list[dict[str, Any]] = []
+    summary = {"open": 0, "overdue": 0, "today": 0, "completed": 0}
     for t in all_tasks:
         # 1. Enforce backend RBAC permission per task & project
         if not can_user_access_task(user, t):
@@ -279,6 +280,18 @@ def filter_and_paginate_tasks(
         if project_ids:
             if t.get("project_id") not in project_ids:
                 continue
+
+        # Aggregate project-scoped summary counts before search/view filters
+        t_status = t.get("status_slug")
+        if t_status == "completed":
+            summary["completed"] += 1
+        elif t_status != "cancelled":
+            summary["open"] += 1
+            if t.get("temporal_status") == "overdue":
+                summary["overdue"] += 1
+            if t.get("is_today"):
+                summary["today"] += 1
+
         # 3. Global search
         if search_query and not matches_global_search(t, search_query):
             continue
@@ -315,4 +328,5 @@ def filter_and_paginate_tasks(
         "total_pages": max(1, (total + page_size - 1) // page_size),
         "items": paginated,
         "groups": grouped if group_by else None,
+        "summary": summary,
     }
