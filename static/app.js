@@ -26,6 +26,7 @@ const state = {
   visibleColumns: ['code', 'is_today', 'title', 'status_slug', 'priority', 'project_id', 'created_at', 'origem', 'cliente_contato'],
   columnOrder: ['code', 'is_today', 'title', 'status_slug', 'priority', 'project_id', 'created_at', 'origem', 'cliente_contato'],
   activeTaskModalId: null,
+  selectedTaskIds: new Set(),
   sseSource: null,
   sseThrottleTimer: null,
   deferredPwaPrompt: null,
@@ -251,6 +252,7 @@ async function loadMetadata() {
   renderSidebarViews();
   renderSidebarProjects();
   populateQuickAddDropdowns();
+  populateBulkStatusDropdown();
   renderColumnsSelector();
   populateGroupByDropdown();
 }
@@ -264,19 +266,24 @@ function selectInitialView() {
 }
 
 function applySavedView(view, shouldFetch = true) {
+  const keepCurrentLayout = Boolean(shouldFetch && state.activeView);
   state.activeView = view;
-  state.viewMode = view.view_type || 'table';
+  if (!keepCurrentLayout || view.view_type === 'kanban') {
+    state.viewMode = view.view_type || 'table';
+  }
   state.filterTree = JSON.parse(JSON.stringify(view.filters || { logic: 'AND', conditions: [], groups: [] }));
   state.sorts = JSON.parse(JSON.stringify(view.sorts && view.sorts.length ? view.sorts : [{ field: 'priority', dir: 'asc' }]));
   state.groupBy = view.group_by || '';
 
   const allKeys = getAllAvailableColumns().map((c) => c.key);
-  state.visibleColumns = (view.visible_columns && view.visible_columns.length)
-    ? view.visible_columns.slice()
-    : allKeys.slice(0, 9);
-  state.columnOrder = (view.column_order && view.column_order.length)
-    ? view.column_order.slice()
-    : state.visibleColumns.slice();
+  if (!keepCurrentLayout) {
+    state.visibleColumns = (view.visible_columns && view.visible_columns.length)
+      ? view.visible_columns.slice()
+      : allKeys.slice(0, 9);
+    state.columnOrder = (view.column_order && view.column_order.length)
+      ? view.column_order.slice()
+      : state.visibleColumns.slice();
+  }
 
   // Ensure any custom field or newly available columns are also present in columnOrder
   for (const k of allKeys) {
@@ -710,7 +717,13 @@ async function fetchTasks() {
     state.totalPages = res.total_pages || 1;
     state.groups = res.groups || null;
 
+    const visibleIds = new Set(state.tasks.map((t) => t.id));
+    for (const id of Array.from(state.selectedTaskIds)) {
+      if (!visibleIds.has(id)) state.selectedTaskIds.delete(id);
+    }
+
     updateAtomicBentoMetrics();
+    updateBulkActionsBar();
     renderTasksViewport();
     renderPagination();
   } catch (e) {
@@ -806,6 +819,15 @@ function getPriorityBadge(priority) {
   return `<span class="px-2 py-0.5 rounded-lg text-[10px] font-extrabold border ${map[priority] || map.P3}">${escapeHtml(priority)}</span>`;
 }
 
+function formatDateBR(dateStr) {
+  if (!dateStr) return '';
+  const m = String(dateStr).match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (m) {
+    return `${m[3]}/${m[2]}/${m[1]}`;
+  }
+  return String(dateStr);
+}
+
 function getDueBadge(task) {
   if (!task.due_date) {
     return `<span class="text-[11px] text-zinc-400 italic">Sem data</span>`;
@@ -818,17 +840,35 @@ function getDueBadge(task) {
   };
   const cls = styles[task.temporal_status] || styles.upcoming;
   const timeStr = task.due_time ? ` ${task.due_time}` : '';
-  return `<span class="px-2 py-0.5 rounded-lg text-[11px] font-semibold border ${cls}">${escapeHtml(task.due_date)}${escapeHtml(timeStr)}</span>`;
+  return `<span class="px-2 py-0.5 rounded-lg text-[11px] font-semibold border ${cls}">${escapeHtml(formatDateBR(task.due_date))}${escapeHtml(timeStr)}</span>`;
 }
 
 function formatCreatedAt(isoStr) {
   if (!isoStr) return '-';
-  const m = String(isoStr).match(/^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2}))?/);
+  const raw = String(isoStr).trim();
+  const parsed = new Date(raw);
+  if (!Number.isNaN(parsed.getTime())) {
+    const parts = new Intl.DateTimeFormat('pt-BR', {
+      timeZone: 'America/Sao_Paulo',
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false
+    }).formatToParts(parsed);
+    const map = {};
+    for (const p of parts) map[p.type] = p.value;
+    if (map.day && map.month && map.year && map.hour && map.minute) {
+      return `${map.day}/${map.month}/${map.year} ${map.hour}:${map.minute}`;
+    }
+  }
+  const m = raw.match(/^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2}))?/);
   if (m) {
     const [, y, mo, d, hh, mm] = m;
     return hh && mm ? `${d}/${mo}/${y} ${hh}:${mm}` : `${d}/${mo}/${y}`;
   }
-  return String(isoStr).slice(0, 16).replace('T', ' ');
+  return raw.slice(0, 16).replace('T', ' ');
 }
 
 function renderTodayFlagButton(task) {
@@ -890,18 +930,31 @@ function renderTableMarkup(tasksList, orderedVisibleCols, allColsMap) {
     `;
   }).join('');
 
+  const allVisibleSelected = tasksList.length > 0 && tasksList.every((t) => state.selectedTaskIds.has(t.id));
+
   const rowsHtml = tasksList.map((t) => {
     const isDone = t.status_slug === 'completed';
+    const isSelected = state.selectedTaskIds.has(t.id);
     const cellsHtml = orderedVisibleCols.map((colKey) => {
-      return `<td class="p-2.5 text-xs border-b border-zinc-200/60 dark:border-zinc-800/60 align-middle">${renderTableCell(t, colKey)}</td>`;
+      const tdClass = colKey === 'title'
+        ? 'p-2.5 text-xs border-b border-zinc-200/60 dark:border-zinc-800/60 align-middle whitespace-normal w-[260px] min-w-[200px] max-w-[260px]'
+        : 'p-2.5 text-xs border-b border-zinc-200/60 dark:border-zinc-800/60 align-middle';
+      return `<td class="${tdClass}">${renderTableCell(t, colKey)}</td>`;
     }).join('');
 
     return `
-      <tr class="group hover:bg-zinc-100/70 dark:hover:bg-zinc-900/70 transition-colors ${isDone ? 'opacity-65' : ''}"
+      <tr class="group hover:bg-zinc-100/70 dark:hover:bg-zinc-900/70 transition-colors ${isDone ? 'opacity-65' : ''} ${isSelected ? 'bg-purple-500/10' : ''}"
           style="${t.color ? `border-left: 3px solid ${escapeHtml(t.color)}` : ''}">
+        <td class="p-2.5 border-b border-zinc-200/60 dark:border-zinc-800/60 w-8 text-center">
+          <input type="checkbox" ${isSelected ? 'checked' : ''}
+            onchange="toggleTaskSelection('${t.id}', this.checked)"
+            title="Selecionar tarefa para ação em bloco"
+            class="w-4 h-4 rounded accent-purple-500 cursor-pointer" />
+        </td>
         <td class="p-2.5 border-b border-zinc-200/60 dark:border-zinc-800/60 w-9 text-center">
           <input type="checkbox" ${isDone ? 'checked' : ''}
             onchange="quickToggleTaskComplete('${t.id}', this.checked)"
+            title="Marcar como concluída"
             class="w-4 h-4 rounded accent-pink-500 cursor-pointer" />
         </td>
         ${cellsHtml}
@@ -923,7 +976,13 @@ function renderTableMarkup(tasksList, orderedVisibleCols, allColsMap) {
       <table class="w-full text-left border-collapse">
         <thead>
           <tr class="bg-zinc-100/60 dark:bg-zinc-950/60">
-            <th class="p-3 w-9 border-b border-zinc-200 dark:border-zinc-800">✓</th>
+            <th class="p-3 w-8 border-b border-zinc-200 dark:border-zinc-800 text-center">
+              <input type="checkbox" ${allVisibleSelected ? 'checked' : ''}
+                onchange="toggleSelectAllVisibleTasks(this.checked)"
+                title="Selecionar todas as tarefas visíveis"
+                class="w-4 h-4 rounded accent-purple-500 cursor-pointer" />
+            </th>
+            <th class="p-3 w-9 border-b border-zinc-200 dark:border-zinc-800 text-center" title="Concluir">✓</th>
             ${headersHtml}
             <th class="p-3 text-right border-b border-zinc-200 dark:border-zinc-800 text-[11px] uppercase text-zinc-400">Ações</th>
           </tr>
@@ -950,7 +1009,7 @@ function renderTableCell(task, colKey) {
         data-original-title="${escapeHtml(task.title)}"
         onkeydown="handleInlineTitleKeydown(event)"
         onblur="handleInlineTitleBlur(this)"
-        class="w-full min-w-[220px] max-w-[420px] whitespace-normal break-words leading-snug font-semibold text-zinc-900 dark:text-zinc-100 rounded-lg px-1.5 py-1 focus:bg-white dark:focus:bg-zinc-950 focus:outline-none focus:ring-1 focus:ring-pink-500 cursor-text ${task.status_slug === 'completed' ? 'line-through text-zinc-400' : ''}">${escapeHtml(task.title)}</div>
+        class="w-full max-w-[260px] whitespace-normal break-words [overflow-wrap:anywhere] leading-snug font-semibold text-zinc-900 dark:text-zinc-100 rounded-lg px-1.5 py-1 focus:bg-white dark:focus:bg-zinc-950 focus:outline-none focus:ring-1 focus:ring-pink-500 cursor-text ${task.status_slug === 'completed' ? 'line-through text-zinc-400' : ''}">${escapeHtml(task.title)}</div>
     `;
   }
   if (colKey === 'is_today') {
@@ -1077,6 +1136,7 @@ function renderTableCell(task, colKey) {
 
 function renderMobileTaskCard(t, orderedVisibleCols, allColsMap) {
   const isDone = t.status_slug === 'completed';
+  const isSelected = state.selectedTaskIds.has(t.id);
   const customPills = orderedVisibleCols
     .filter((k) => k.startsWith('custom.'))
     .map((k) => {
@@ -1090,13 +1150,20 @@ function renderMobileTaskCard(t, orderedVisibleCols, allColsMap) {
     .join('');
 
   return `
-    <div class="rounded-2xl p-3.5 bg-zinc-50 dark:bg-zinc-900/70 border border-zinc-200/80 dark:border-zinc-800/80 shadow-sm flex flex-col gap-2"
+    <div class="rounded-2xl p-3.5 bg-zinc-50 dark:bg-zinc-900/70 border ${isSelected ? 'border-purple-500 bg-purple-500/10' : 'border-zinc-200/80 dark:border-zinc-800/80'} shadow-sm flex flex-col gap-2"
          style="${t.color ? `border-left: 4px solid ${escapeHtml(t.color)}` : ''}">
       <div class="flex items-start justify-between gap-2">
         <div class="flex items-start gap-2.5 min-w-0">
-          <input type="checkbox" ${isDone ? 'checked' : ''}
-            onchange="quickToggleTaskComplete('${t.id}', this.checked)"
-            class="mt-1 w-4 h-4 rounded accent-pink-500 shrink-0" />
+          <div class="flex flex-col items-center gap-1.5 mt-1 shrink-0">
+            <input type="checkbox" ${isSelected ? 'checked' : ''}
+              onchange="toggleTaskSelection('${t.id}', this.checked)"
+              title="Selecionar tarefa"
+              class="w-4 h-4 rounded accent-purple-500" />
+            <input type="checkbox" ${isDone ? 'checked' : ''}
+              onchange="quickToggleTaskComplete('${t.id}', this.checked)"
+              title="Concluir tarefa"
+              class="w-4 h-4 rounded accent-pink-500" />
+          </div>
           <div onclick="openTaskModal('${t.id}')" class="cursor-pointer min-w-0">
             <div class="flex items-center gap-1.5">
               <span class="font-mono text-[11px] font-bold text-orange-400">#${t.code}</span>
@@ -1104,7 +1171,7 @@ function renderMobileTaskCard(t, orderedVisibleCols, allColsMap) {
               ${t.recurrence && t.recurrence.enabled ? `<span title="Tarefa Recorrente (${escapeHtml(t.recurrence.frequency)})" class="px-1.5 py-0.5 rounded-lg bg-purple-500/15 text-purple-400 text-[10px] font-bold">🔁</span>` : ''}
               ${t.project_name ? `<span class="text-[10px] px-2 py-0.5 rounded-full bg-zinc-200 dark:bg-zinc-800 truncate">${escapeHtml(t.project_name)}</span>` : ''}
             </div>
-            <p class="text-sm font-bold mt-1 whitespace-normal break-words leading-snug ${isDone ? 'line-through text-zinc-400' : ''}">${escapeHtml(t.title)}</p>
+            <p class="text-sm font-bold mt-1 whitespace-normal break-words [overflow-wrap:anywhere] leading-snug ${isDone ? 'line-through text-zinc-400' : ''}">${escapeHtml(t.title)}</p>
             ${(t.cliente_contato || t.origem || t.fone_email || t.created_at) ? `
               <div class="flex flex-wrap items-center gap-1.5 mt-1.5 text-[10px]">
                 ${t.created_at ? `<span class="px-2 py-0.5 rounded-lg bg-zinc-200/70 dark:bg-zinc-800 text-zinc-500 dark:text-zinc-300 font-mono">📅 ${escapeHtml(formatCreatedAt(t.created_at))}</span>` : ''}
@@ -1141,14 +1208,20 @@ function renderKanbanView() {
     const colTasks = state.tasks.filter((t) => t.status_slug === st.slug);
     const cardsHtml = colTasks.map((t) => {
       const isDone = t.status_slug === 'completed';
+      const isSelected = state.selectedTaskIds.has(t.id);
       return `
         <div draggable="true"
              ondragstart="handleKanbanDragStart(event, '${t.id}')"
              onclick="openTaskModal('${t.id}')"
-             class="cursor-grab active:cursor-grabbing rounded-2xl p-3.5 bg-white dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800/80 shadow-sm hover:-translate-y-0.5 hover:border-pink-500/40 transition-all duration-300 space-y-2.5"
+             class="cursor-grab active:cursor-grabbing rounded-2xl p-3.5 bg-white dark:bg-zinc-900 border ${isSelected ? 'border-purple-500 bg-purple-500/10' : 'border-zinc-200/80 dark:border-zinc-800/80'} shadow-sm hover:-translate-y-0.5 hover:border-pink-500/40 transition-all duration-300 space-y-2.5"
              style="${t.color ? `border-left: 4px solid ${escapeHtml(t.color)}` : ''}">
           <div class="flex items-center justify-between gap-2">
             <div class="flex items-center gap-1.5">
+              <input type="checkbox" ${isSelected ? 'checked' : ''}
+                onclick="event.stopPropagation()"
+                onchange="toggleTaskSelection('${t.id}', this.checked)"
+                title="Selecionar tarefa"
+                class="w-3.5 h-3.5 rounded accent-purple-500 cursor-pointer" />
               <span class="font-mono text-[11px] font-bold text-orange-400">#${t.code}</span>
               ${getPriorityBadge(t.priority)}
               ${t.recurrence && t.recurrence.enabled ? `<span title="Tarefa Recorrente (${escapeHtml(t.recurrence.frequency)})" class="px-1.5 py-0.5 rounded-lg bg-purple-500/15 text-purple-400 text-[10px] font-bold">🔁 ${escapeHtml(t.recurrence.frequency)}</span>` : ''}
@@ -1158,10 +1231,11 @@ function renderKanbanView() {
               <input type="checkbox" ${isDone ? 'checked' : ''}
                 onclick="event.stopPropagation()"
                 onchange="quickToggleTaskComplete('${t.id}', this.checked)"
+                title="Concluir tarefa"
                 class="w-4 h-4 rounded accent-pink-500 cursor-pointer" />
             </div>
           </div>
-          <h4 class="text-xs font-bold whitespace-normal break-words leading-snug ${isDone ? 'line-through text-zinc-400' : ''}">${escapeHtml(t.title)}</h4>
+          <h4 class="text-xs font-bold whitespace-normal break-words [overflow-wrap:anywhere] leading-snug ${isDone ? 'line-through text-zinc-400' : ''}">${escapeHtml(t.title)}</h4>
           ${(t.cliente_contato || t.origem || t.fone_email) ? `
             <div class="flex flex-wrap items-center gap-1 text-[10px]">
               ${t.cliente_contato ? `<span class="px-2 py-0.5 rounded-lg bg-orange-500/10 text-orange-400 font-semibold truncate max-w-[140px]">👤 ${escapeHtml(t.cliente_contato)}</span>` : ''}
@@ -1227,18 +1301,24 @@ function renderListView() {
     <div class="space-y-2">
       ${state.tasks.map((t) => {
         const isDone = t.status_slug === 'completed';
+        const isSelected = state.selectedTaskIds.has(t.id);
         return `
-          <div class="rounded-2xl px-4 py-3 bg-zinc-50 dark:bg-zinc-900/60 border border-zinc-200/80 dark:border-zinc-800/80 hover:border-pink-500/40 flex flex-wrap items-center justify-between gap-3 transition-all"
+          <div class="rounded-2xl px-4 py-3 bg-zinc-50 dark:bg-zinc-900/60 border ${isSelected ? 'border-purple-500 bg-purple-500/10' : 'border-zinc-200/80 dark:border-zinc-800/80'} hover:border-pink-500/40 flex flex-wrap items-center justify-between gap-3 transition-all"
                style="${t.color ? `border-left: 4px solid ${escapeHtml(t.color)}` : ''}">
             <div class="flex items-center gap-3 min-w-0 flex-1">
+              <input type="checkbox" ${isSelected ? 'checked' : ''}
+                onchange="toggleTaskSelection('${t.id}', this.checked)"
+                title="Selecionar tarefa"
+                class="w-4 h-4 rounded accent-purple-500 cursor-pointer shrink-0" />
               <input type="checkbox" ${isDone ? 'checked' : ''}
                 onchange="quickToggleTaskComplete('${t.id}', this.checked)"
+                title="Concluir tarefa"
                 class="w-4 h-4 rounded accent-pink-500 cursor-pointer shrink-0" />
               <span class="font-mono text-xs font-bold text-orange-400 shrink-0">#${t.code}</span>
               ${getPriorityBadge(t.priority)}
               ${t.recurrence && t.recurrence.enabled ? `<span title="Tarefa Recorrente (${escapeHtml(t.recurrence.frequency)})" class="px-1.5 py-0.5 rounded-lg bg-purple-500/15 text-purple-400 text-[10px] font-bold shrink-0">🔁 ${escapeHtml(t.recurrence.frequency)}</span>` : ''}
               <span onclick="openTaskModal('${t.id}')"
-                class="text-sm font-bold whitespace-normal break-words leading-snug cursor-pointer hover:text-pink-400 ${isDone ? 'line-through text-zinc-400' : ''}">
+                class="text-sm font-bold whitespace-normal break-words [overflow-wrap:anywhere] leading-snug cursor-pointer hover:text-pink-400 ${isDone ? 'line-through text-zinc-400' : ''}">
                 ${escapeHtml(t.title)}
               </span>
             </div>
@@ -1286,6 +1366,98 @@ window.moveColumnOrder = function(colKey, delta) {
 };
 
 window.patchingTaskIds = new Set();
+
+function populateBulkStatusDropdown() {
+  const sel = document.getElementById('bulk-status-select');
+  if (!sel) return;
+  sel.innerHTML = state.statuses
+    .map((s) => `<option value="${s.slug}">${escapeHtml(s.name)}</option>`)
+    .join('');
+}
+
+function updateBulkActionsBar() {
+  const bar = document.getElementById('bulk-actions-bar');
+  const cnt = document.getElementById('bulk-selected-count');
+  if (!bar || !cnt) return;
+  const count = state.selectedTaskIds.size;
+  cnt.textContent = String(count);
+  bar.classList.toggle('hidden', count === 0);
+}
+
+window.toggleTaskSelection = function(taskId, checked) {
+  if (checked) {
+    state.selectedTaskIds.add(taskId);
+  } else {
+    state.selectedTaskIds.delete(taskId);
+  }
+  updateBulkActionsBar();
+  renderTasksViewport();
+};
+
+window.toggleSelectAllVisibleTasks = function(checked) {
+  if (checked) {
+    for (const t of state.tasks) {
+      state.selectedTaskIds.add(t.id);
+    }
+  } else {
+    state.selectedTaskIds.clear();
+  }
+  updateBulkActionsBar();
+  renderTasksViewport();
+};
+
+window.clearTaskSelection = function() {
+  state.selectedTaskIds.clear();
+  updateBulkActionsBar();
+  renderTasksViewport();
+};
+
+window.applyBulkStatusChange = async function() {
+  const taskIds = Array.from(state.selectedTaskIds);
+  if (!taskIds.length) return;
+  const sel = document.getElementById('bulk-status-select');
+  const statusSlug = sel ? sel.value : '';
+  if (!statusSlug) return;
+  try {
+    await api('/api/v1/tasks/bulk', {
+      method: 'POST',
+      body: JSON.stringify({
+        task_ids: taskIds,
+        action: 'update_status',
+        status_slug: statusSlug
+      })
+    });
+    state.selectedTaskIds.clear();
+    updateBulkActionsBar();
+    showToast(`${taskIds.length} tarefa(s) atualizada(s)!`, 'success');
+    await fetchTasks();
+  } catch (e) {
+    showToast(e.message, 'error');
+  }
+};
+
+window.applyBulkDeleteTasks = async function() {
+  const taskIds = Array.from(state.selectedTaskIds);
+  if (!taskIds.length) return;
+  if (!confirm(`Excluir ${taskIds.length} tarefa(s) selecionada(s)? Esta ação não pode ser desfeita.`)) {
+    return;
+  }
+  try {
+    await api('/api/v1/tasks/bulk', {
+      method: 'POST',
+      body: JSON.stringify({
+        task_ids: taskIds,
+        action: 'delete'
+      })
+    });
+    state.selectedTaskIds.clear();
+    updateBulkActionsBar();
+    showToast(`${taskIds.length} tarefa(s) excluída(s)!`, 'info');
+    await fetchTasks();
+  } catch (e) {
+    showToast(e.message, 'error');
+  }
+};
 
 window.handleInlineTitleKeydown = function(e) {
   if (e.key === 'Enter' && !e.shiftKey) {
@@ -2666,6 +2838,11 @@ document.addEventListener('DOMContentLoaded', () => {
       fetchTasks();
     }
   });
+
+  // Bulk Actions Bar
+  document.getElementById('btn-bulk-status').addEventListener('click', applyBulkStatusChange);
+  document.getElementById('btn-bulk-delete').addEventListener('click', applyBulkDeleteTasks);
+  document.getElementById('btn-bulk-clear').addEventListener('click', clearTaskSelection);
 
   // Task Modal Controls
   document.getElementById('btn-new-task-sidebar').addEventListener('click', () => openTaskModal(null));

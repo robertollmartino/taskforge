@@ -223,6 +223,12 @@ class TaskQueryRequest(BaseModel):
     page_size: int = 100
 
 
+class BulkTaskActionRequest(BaseModel):
+    task_ids: list[str] = Field(..., min_length=1, description="Lista de IDs das tarefas")
+    action: str = Field(..., description="'delete' ou 'update_status'")
+    status_slug: str | None = Field(default=None, description="Novo status quando action='update_status'")
+
+
 class SubtaskCreateRequest(BaseModel):
     title: str
     is_completed: bool = False
@@ -1176,6 +1182,54 @@ async def create_task_endpoint(
     task, events = create_task_workflow(payload.model_dump(), user)
     background_tasks.add_task(_bg_dispatch_events, events, task)
     return {"task": task}
+
+
+@api_router.post("/tasks/bulk", tags=["Tasks"])
+async def bulk_tasks_action_endpoint(
+    payload: BulkTaskActionRequest,
+    background_tasks: BackgroundTasks,
+    user: dict[str, Any] = Depends(verify_token),
+) -> dict[str, Any]:
+    """Execute bulk status update or bulk deletion for selected task IDs."""
+    action = payload.action.strip().lower()
+    if action not in ("delete", "update_status"):
+        raise HTTPException(status_code=422, detail="Ação em bloco inválida. Use 'delete' ou 'update_status'.")
+
+    unique_ids = list(dict.fromkeys(tid.strip() for tid in payload.task_ids if tid and tid.strip()))
+    if not unique_ids:
+        raise HTTPException(status_code=422, detail="Nenhuma tarefa selecionada.")
+
+    if action == "update_status":
+        target_status = (payload.status_slug or "").strip()
+        if not target_status:
+            raise HTTPException(status_code=422, detail="status_slug é obrigatório para update_status.")
+        with db_session() as conn:
+            st_exists = conn.execute("SELECT 1 FROM statuses WHERE slug = ?", (target_status,)).fetchone()
+        if not st_exists:
+            raise HTTPException(status_code=422, detail=f"Status '{target_status}' inválido.")
+
+    processed_ids: list[str] = []
+    for tid in unique_ids:
+        existing = get_task_detail_workflow(tid)
+        if not can_user_access_task(user, existing):
+            raise HTTPException(status_code=403, detail=f"Sem acesso à tarefa #{existing.get('code')}.")
+        if action == "delete":
+            check_permission(user, "delete", existing.get("project_id"))
+            deleted_task = delete_task_workflow(tid, user)
+            background_tasks.add_task(_bg_dispatch_events, ["task.deleted"], deleted_task)
+        else:
+            perm_name = "complete" if target_status == "completed" else "edit"
+            check_permission(user, perm_name, existing.get("project_id"))
+            updated_task, events = update_task_workflow(tid, {"status_slug": target_status}, user)
+            background_tasks.add_task(_bg_dispatch_events, events, updated_task)
+        processed_ids.append(tid)
+
+    return {
+        "status": "ok",
+        "action": action,
+        "processed_count": len(processed_ids),
+        "task_ids": processed_ids,
+    }
 
 
 @api_router.get("/tasks/{task_id}", tags=["Tasks"])

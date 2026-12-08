@@ -433,6 +433,26 @@
       <!-- MAIN TASKS VIEWPORT (Table / Kanban / List) -->
       <!-- ================================================================= -->
       <main class="flex-1 px-4 pt-4">
+        <!-- Bulk Selection Action Bar -->
+        <div id="bulk-actions-bar" class="hidden mb-3 rounded-2xl bg-zinc-900/95 dark:bg-zinc-900/95 backdrop-blur-md border border-pink-500/40 px-4 py-2.5 text-white shadow-xl flex flex-wrap items-center justify-between gap-3 glow-border">
+          <div class="flex items-center gap-2.5 text-xs font-bold">
+            <span class="px-2.5 py-1 rounded-xl bg-gradient-to-r from-orange-500 via-pink-500 to-purple-600 text-white" id="bulk-selected-count">0</span>
+            <span>tarefa(s) selecionada(s)</span>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <select id="bulk-status-select" class="rounded-xl bg-zinc-950 border border-zinc-700 px-3 py-1.5 text-xs font-semibold text-zinc-100"></select>
+            <button type="button" id="btn-bulk-status" class="px-3 py-1.5 rounded-xl bg-gradient-to-r from-orange-500 to-pink-500 text-white text-xs font-bold hover:-translate-y-0.5 transition-all">
+              Alterar Status
+            </button>
+            <button type="button" id="btn-bulk-delete" class="px-3 py-1.5 rounded-xl bg-rose-500/20 border border-rose-500/40 text-rose-300 text-xs font-bold hover:bg-rose-500 hover:text-white transition-all">
+              🗑️ Excluir Selecionadas
+            </button>
+            <button type="button" id="btn-bulk-clear" class="px-2.5 py-1.5 rounded-xl bg-zinc-800 text-zinc-300 text-xs hover:text-white">
+              Limpar
+            </button>
+          </div>
+        </div>
+
         <div id="tasks-viewport" class="min-h-[380px]"></div>
 
         <!-- Pagination Bar -->
@@ -721,6 +741,6 @@
   <!-- Toast Notification Container -->
   <div id="toast-container" class="fixed bottom-16 lg:bottom-5 right-5 z-50 space-y-2 pointer-events-none"></div>
 
-  <script src="/static/app.js"></script>
+  <script src="/static/app.js?v=2"></script>
 </body>
 </html>

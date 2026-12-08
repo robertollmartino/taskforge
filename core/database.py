@@ -434,7 +434,7 @@ def init_db() -> None:
                 ),
                 (
                     "Hoje",
-                    "list",
+                    "table",
                     {
                         "logic": "AND",
                         "conditions": [
@@ -479,7 +479,7 @@ def init_db() -> None:
                 ),
                 (
                     "Sem data",
-                    "list",
+                    "table",
                     {
                         "logic": "AND",
                         "conditions": [

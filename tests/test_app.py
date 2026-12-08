@@ -760,5 +760,50 @@ def test_existing_db_migration_updates_legacy_saved_views():
         assert mig is not None
 
 
+def test_bulk_status_update_and_bulk_delete(
+    client: TestClient, admin_headers: dict[str, str]
+):
+    t1 = client.post(
+        "/api/v1/tasks",
+        headers=admin_headers,
+        json={"title": "Tarefa Bloco 1"},
+    ).json()["task"]
+    t2 = client.post(
+        "/api/v1/tasks",
+        headers=admin_headers,
+        json={"title": "Tarefa Bloco 2"},
+    ).json()["task"]
+
+    # Bulk status update to in_progress
+    upd_res = client.post(
+        "/api/v1/tasks/bulk",
+        headers=admin_headers,
+        json={
+            "task_ids": [t1["id"], t2["id"]],
+            "action": "update_status",
+            "status_slug": "in_progress",
+        },
+    )
+    assert upd_res.status_code == 200, upd_res.text
+    assert upd_res.json()["processed_count"] == 2
+    assert client.get(f"/api/v1/tasks/{t1['id']}", headers=admin_headers).json()["task"]["status_slug"] == "in_progress"
+    assert client.get(f"/api/v1/tasks/{t2['id']}", headers=admin_headers).json()["task"]["status_slug"] == "in_progress"
+
+    # Bulk delete
+    del_res = client.post(
+        "/api/v1/tasks/bulk",
+        headers=admin_headers,
+        json={
+            "task_ids": [t1["id"], t2["id"]],
+            "action": "delete",
+        },
+    )
+    assert del_res.status_code == 200, del_res.text
+    assert del_res.json()["processed_count"] == 2
+    assert client.get(f"/api/v1/tasks/{t1['id']}", headers=admin_headers).status_code == 404
+    assert client.get(f"/api/v1/tasks/{t2['id']}", headers=admin_headers).status_code == 404
+
+
+
 
 

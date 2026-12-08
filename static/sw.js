@@ -1,9 +1,9 @@
-const CACHE_NAME = 'taskforge-pwa-v1';
+const CACHE_NAME = 'taskforge-pwa-v2';
 const STATIC_ASSETS = [
   '/',
   '/manifest.json',
   '/static/icon.svg',
-  '/static/app.js'
+  '/static/app.js?v=2'
 ];
 
 self.addEventListener('install', (event) => {
